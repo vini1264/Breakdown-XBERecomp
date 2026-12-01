@@ -1,0 +1,184 @@
+# Hooks into functions the game calls through pointers (its menus' states), where an ordinary hook in src/game is
+# never reached. game.toml takes them in with   includes = ["hooks.toml"]   above its [xbe] table.
+# The functions are in src/game/recomp_menu.cpp: RECOMP SETTINGS in the title's and the pause menu's OPTIONS lists.
+
+# the title OPTIONS list (0x11C140): held while the settings are up, the cursor let reach the fifth entry
+[[hook]]
+at = 0x0011C140
+call = "RsTitleState"
+on_true = "ret"
+
+[[hook]]
+at = 0x0011C1B1  # up past the first entry: the fourth becomes the fifth
+call = "RsTitleWrapUp"
+after = true
+
+[[hook]]
+at = 0x0011C2BF  # down past the fourth: the first becomes the fifth
+call = "RsTitleWrapDown"
+after = true
+
+[[hook]]
+at = 0x0011C169  # A on the fifth entry, which only buzzed
+call = "RsTitleSelect"
+on_true = 0x0011C2EA
+
+# the pause OPTIONS list (0x1262C0) and its row coming into focus (0x126890)
+[[hook]]
+at = 0x001262C0
+call = "RsPauseState"
+on_true = "ret"
+
+[[hook]]
+at = 0x001263DD
+call = "RsPauseWrapUp"
+after = true
+
+[[hook]]
+at = 0x001263F5
+call = "RsPauseWrapDown"
+after = true
+
+[[hook]]
+at = 0x001262E9  # A, before the chosen row is put out of focus
+call = "RsPauseSelect"
+on_true = 0x0012641A
+
+[[hook]]
+at = 0x00126890
+call = "RsPauseFocus"
+on_true = "ret"
+
+# the title's pictures loaded (0x1179E0): SAVE SETTINGS' label made RECOMP SETTINGS before they are made
+[[hook]]
+at = 0x00117A20
+call = "RsTitleLoaded"
+
+# the title's main menu (0x11C4C0) and the pause menu's list (0x127090) waiting for input: the mouse pointer's lists
+[[hook]]
+at = 0x0011C4C0
+call = "RsTitleMainState"
+
+# EXIT GAME, a fifth entry of the title main menu under EXTRAS: down past EXTRAS or up past NEW GAME reach it, the
+# game's cursor left on EXTRAS; while it is chosen the state's own A and moves are not run
+[[hook]]
+at = 0x0011C4D1
+call = "RsTitleMainExit"
+after = true
+on_true = 0x0011C61F
+
+[[hook]]
+at = 0x0011C611
+call = "RsTitleMainDownToExit"
+on_true = 0x0011C61F
+
+[[hook]]
+at = 0x0011C5E4
+call = "RsTitleMainUpToExit"
+on_true = 0x0011C61F
+
+[[hook]]
+at = 0x00127090
+call = "RsPauseMainState"
+
+# the options' submenus waiting for input, the title's and the pause menu's: the mouse pointer's lists
+[[hook]]
+at = 0x0011AD70  # title GAME OPTIONS, cursor 0x3EA598
+call = "RsTitleGameOptions"
+
+[[hook]]
+at = 0x00119F30  # title CONTROLLER SETTINGS, 0x3EA59B
+call = "RsTitleController"
+
+[[hook]]
+at = 0x0011A700  # title ADJUST SCREEN, 0x3EA59A
+call = "RsTitleAdjust"
+
+[[hook]]
+at = 0x0011A450  # title SOUND SETTINGS, 0x3EA599
+call = "RsTitleSound"
+
+[[hook]]
+at = 0x001244C0  # pause GAME OPTIONS, task +0x76
+call = "RsPauseGameOptions"
+
+[[hook]]
+at = 0x00124AE0  # pause CONTROLLER SETTINGS, +0x77
+call = "RsPauseController"
+
+[[hook]]
+at = 0x00124720  # pause ADJUST SCREEN, +0x78
+call = "RsPauseAdjust"
+
+[[hook]]
+at = 0x001248E0  # pause SOUND SETTINGS, +0x79
+call = "RsPauseSound"
+
+# more lists for the mouse pointer: the title's EXTRAS and LOAD GAME, the pause menu's SAVE GAME / LOAD GAME list,
+# RESTART and QUIT GAME's YES / NO, INVENTORY & SKILLS, and GAME OVER
+[[hook]]
+at = 0x0011A960  # title EXTRAS, cursor 0x3EA59C
+call = "RsTitleExtras"
+
+[[hook]]
+at = 0x0011AC30  # title LOAD GAME, cursor 0x3EA596, the strip of slots at task +0x60
+call = "RsTitleLoad"
+
+[[hook]]
+at = 0x00126C80  # pause SAVE GAME / LOAD GAME, task +0x74, the first shown +0x84
+call = "RsPauseSlots"
+
+[[hook]]
+at = 0x001229C0  # pause RESTART's YES / NO, task +0x7A
+call = "RsPauseRestart"
+
+[[hook]]
+at = 0x00123BC0  # pause QUIT GAME's YES / NO, task +0x7C
+call = "RsPauseQuit"
+
+[[hook]]
+at = 0x00126100  # pause QUIT GAME's YES / NO (the other), task +0x7B
+call = "RsPauseQuitOther"
+
+[[hook]]
+at = 0x001242E0  # pause INVENTORY, task +0x72, the rows held at +0x128
+call = "RsPauseInventory"
+
+[[hook]]
+at = 0x00122780  # pause SKILLS, the scroll at task +0x73
+call = "RsPauseSkills"
+
+[[hook]]
+at = 0x001196C0  # title LOAD GAME's "Load BREAKDOWN data?", YES / NO at the task's +0x94 bit 1
+call = "RsTitleLoadConfirm"
+
+[[hook]]
+at = 0x00122860  # pause SAVE GAME's "Overwrite BREAKDOWN data?", YES / NO at task +0x7D
+call = "RsPauseOverwrite"
+
+[[hook]]
+at = 0x00119BA0  # title NEW GAME's DIFFICULTY, cursor 0x3EA595
+call = "RsTitleDifficulty"
+
+[[hook]]
+at = 0x00118C30  # title OPTIONS' DEFAULT, "Revert to default settings?", YES / NO at the task's +0x94 bit 1
+call = "RsTitleRevert"
+
+[[hook]]
+at = 0x001139D0  # GAME OVER's task each frame, RETRY / QUIT GAME at its +0x4C
+call = "RsGameOver"
+
+# the guides' parts (0x1292F0 copying a HUD layout's pieces): a stick's or a trigger's kept, to show the keys' cell
+[[hook]]
+at = 0x0012939E
+call = "RsGuidePart"
+
+# GAME OPTIONS' defaults with AUTO TARGETING OFF: the calls 0x20B00(player, 1) in the defaults made at start
+# (0x113530, before a save is read) and by DEFAULT (0x110FD0) given 0
+[[hook]]
+at = 0x00113540
+call = "RsDefaultAutoTarget"
+
+[[hook]]
+at = 0x00110FE0
+call = "RsDefaultAutoTarget"

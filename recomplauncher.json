@@ -1,0 +1,222 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Breakdown",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of Breakdown for the original Xbox: its disc image (.iso), or its extracted folder with default.xbe.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
+      "check": { "file": "default.xbe", "xdvdfs": "default.xbe" },
+      "into": "assets"
+    }
+  ],
+  "start": { "program": ["Breakdown.exe"] },
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d12": "12_0" } }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{install}/settings.toml" }]
+    }
+  ],
+  "saves": ["{install}/hdd/E"],
+  "folders": {
+    "saves": [{ "path": "{install}/hdd/E" }],
+    "logs": [{ "path": "{install}/logs" }],
+    "game": [{ "path": "{install}" }]
+  },
+  "exit_codes": {
+    "1": "The game couldn't start. Check that your copy is Breakdown for the original Xbox, then look in the logs folder for the details."
+  },
+  "groups": [{ "id": "Advanced", "advanced": true }],
+  "settings": [
+    {
+      "id": "monitor", "label": "Monitor", "group": "Display",
+      "help": "The monitor the game shows on, by its Windows number. One that isn't connected falls back to the primary.",
+      "choices": [
+        { "label": "Primary", "set": { "monitor": "0" } },
+        { "label": "1", "set": { "monitor": "1" } },
+        { "label": "2", "set": { "monitor": "2" } },
+        { "label": "3", "set": { "monitor": "3" } },
+        { "label": "4", "set": { "monitor": "4" } }
+      ],
+      "defaults": { "monitor": "0" }
+    },
+    {
+      "id": "display_mode", "label": "Display mode", "group": "Display",
+      "help": "Borderless fills your screen and lets you switch apps quickly. Fullscreen gives the game the screen to itself.",
+      "choices": [
+        { "label": "Borderless", "set": { "display_mode": "\"borderless\"" } },
+        { "label": "Fullscreen", "set": { "display_mode": "\"fullscreen\"" } },
+        { "label": "Windowed", "set": { "display_mode": "\"windowed\"" } }
+      ],
+      "defaults": { "display_mode": "\"borderless\"" }
+    },
+    {
+      "id": "render_percent", "label": "Render scale", "group": "Display",
+      "help": "Of your screen's height. 100% draws at your screen's own resolution; above it is sharper and slower.",
+      "slider": { "key": "render_percent", "min": 50, "max": 200, "step": 25, "format": "%d" },
+      "defaults": { "render_percent": "100" }
+    },
+    {
+      "id": "fps60", "label": "60 FPS", "group": "Display",
+      "help": "Gameplay at 60 frames a second instead of the console's 30.",
+      "choices": [
+        { "label": "On", "set": { "fps60": "true" } },
+        { "label": "Off", "set": { "fps60": "false" } }
+      ],
+      "defaults": { "fps60": "true" }
+    },
+    {
+      "id": "fps_cap", "label": "Frame rate cap", "group": "Display",
+      "help": "The most frames a second the game draws.",
+      "choices": [
+        { "label": "30", "set": { "fps_cap": "30" } },
+        { "label": "60", "set": { "fps_cap": "60" } },
+        { "label": "120", "set": { "fps_cap": "120" } },
+        { "label": "144", "set": { "fps_cap": "144" } },
+        { "label": "240", "set": { "fps_cap": "240" } },
+        { "label": "Refresh rate", "set": { "fps_cap": "1" } },
+        { "label": "Unlimited", "set": { "fps_cap": "0" } }
+      ],
+      "defaults": { "fps_cap": "60" }
+    },
+    {
+      "id": "vsync", "label": "VSync", "group": "Display",
+      "help": "Waits for your screen's refresh, without tearing.",
+      "choices": [
+        { "label": "On", "set": { "vsync": "true" } },
+        { "label": "Off", "set": { "vsync": "false" } }
+      ],
+      "defaults": { "vsync": "true" }
+    },
+    {
+      "id": "widescreen", "label": "Widescreen", "group": "Picture",
+      "help": "Fills a wider screen with more of the scene; the interface keeps its shape.",
+      "choices": [
+        { "label": "On", "set": { "widescreen": "true" } },
+        { "label": "Off", "set": { "widescreen": "false" } }
+      ],
+      "defaults": { "widescreen": "true" }
+    },
+    {
+      "id": "crop_letterbox", "label": "Crop letterbox", "group": "Picture",
+      "help": "Leaves out the black bars above and below the picture, which a TV's overscan hid.",
+      "choices": [
+        { "label": "On", "set": { "crop_letterbox": "true" } },
+        { "label": "Off", "set": { "crop_letterbox": "false" } }
+      ],
+      "defaults": { "crop_letterbox": "true" }
+    },
+    {
+      "id": "fov", "label": "Field of view", "group": "Picture",
+      "help": "Horizontal, at 4:3. The game's own is 65.",
+      "slider": { "key": "fov", "min": 50, "max": 120, "step": 5, "format": "%d" },
+      "defaults": { "fov": "80" }
+    },
+    {
+      "id": "anisotropic_filtering", "label": "Texture filtering", "group": "Picture",
+      "help": "Keeps floors and walls sharp at shallow angles. Costs next to nothing.",
+      "choices": [
+        { "label": "As the game asks", "set": { "anisotropic_filtering": "0" } },
+        { "label": "2x", "set": { "anisotropic_filtering": "2" } },
+        { "label": "4x", "set": { "anisotropic_filtering": "4" } },
+        { "label": "8x", "set": { "anisotropic_filtering": "8" } },
+        { "label": "16x", "set": { "anisotropic_filtering": "16" } }
+      ],
+      "defaults": { "anisotropic_filtering": "0" }
+    },
+    {
+      "id": "keyboard_mouse", "label": "Keyboard and mouse", "group": "Controls",
+      "help": "Plays with the keyboard and the mouse beside the controller.",
+      "choices": [
+        { "label": "On", "set": { "keyboard_mouse": "true" } },
+        { "label": "Off", "set": { "keyboard_mouse": "false" } }
+      ],
+      "defaults": { "keyboard_mouse": "true" }
+    },
+    {
+      "id": "mouse_sensitivity", "label": "Mouse sensitivity", "group": "Controls",
+      "help": "How far the view turns as you move the mouse.",
+      "slider": { "key": "mouse_sensitivity", "min": 10, "max": 400, "step": 10, "format": "%d" },
+      "defaults": { "mouse_sensitivity": "100" },
+      "when": { "keyboard_mouse": "true" }
+    },
+    {
+      "id": "mouse_invert_y", "label": "Invert mouse", "group": "Controls",
+      "help": "Moving the mouse up looks down.",
+      "choices": [
+        { "label": "Off", "set": { "mouse_invert_y": "false" } },
+        { "label": "On", "set": { "mouse_invert_y": "true" } }
+      ],
+      "defaults": { "mouse_invert_y": "false" },
+      "when": { "keyboard_mouse": "true" }
+    },
+    {
+      "id": "mouse_in_menus", "label": "Mouse in menus", "group": "Controls",
+      "help": "Points and clicks in the game's menus.",
+      "choices": [
+        { "label": "On", "set": { "mouse_in_menus": "true" } },
+        { "label": "Off", "set": { "mouse_in_menus": "false" } }
+      ],
+      "defaults": { "mouse_in_menus": "true" },
+      "when": { "keyboard_mouse": "true" }
+    },
+    {
+      "id": "free_melee_look", "label": "Free look while punching", "group": "Controls",
+      "help": "The stick and the mouse keep turning the view during punches.",
+      "choices": [
+        { "label": "Off", "set": { "free_melee_look": "false" } },
+        { "label": "On", "set": { "free_melee_look": "true" } }
+      ],
+      "defaults": { "free_melee_look": "false" }
+    },
+    {
+      "id": "audio_output", "label": "Audio output", "group": "Audio",
+      "help": "Automatic follows your speakers.",
+      "choices": [
+        { "label": "Automatic", "set": { "audio_output": "0" } },
+        { "label": "Stereo", "set": { "audio_output": "1" } },
+        { "label": "Surround", "set": { "audio_output": "2" } },
+        { "label": "Mono", "set": { "audio_output": "3" } }
+      ],
+      "defaults": { "audio_output": "0" }
+    },
+    {
+      "id": "renderer", "label": "Renderer", "group": "Advanced",
+      "help": "The graphics API that draws the game. One that fails to start gives way to the others.",
+      "choices": [
+        { "label": "Direct3D 12", "set": { "renderer": "\"d3d12\"" } },
+        { "label": "Direct3D 11", "set": { "renderer": "\"d3d11\"" } },
+        { "label": "Vulkan", "set": { "renderer": "\"vulkan\"" } }
+      ],
+      "defaults": { "renderer": "\"d3d12\"" }
+    },
+    {
+      "id": "async_shaders", "label": "Async shaders", "group": "Advanced",
+      "help": "Builds shaders on background threads, so new effects don't stutter.",
+      "choices": [
+        { "label": "On", "set": { "async_shaders": "true" } },
+        { "label": "Off", "set": { "async_shaders": "false" } }
+      ],
+      "defaults": { "async_shaders": "true" }
+    },
+    {
+      "id": "custom_textures", "label": "Custom textures", "group": "Advanced",
+      "help": "Images in textures\\replacement beside the game replace its own.",
+      "choices": [
+        { "label": "On", "set": { "custom_textures": "true" } },
+        { "label": "Off", "set": { "custom_textures": "false" } }
+      ],
+      "defaults": { "custom_textures": "true" }
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your game saves, on the console's hard drive.", "open": "saves" },
+    { "id": "logs", "label": "Logs", "help": "The logs of the last runs, for a bug report.", "open": "logs" },
+    { "id": "shadercache", "label": "Shader cache", "help": "Shaders the game has built, so later levels don't stutter. Clearing only helps if graphics look wrong after an update.", "clear": "game/shadercache" }
+  ]
+}
