@@ -29,6 +29,7 @@ IMGUI_IMPL_API bool ImGui_ImplDX11_CreateDeviceObjects();
 IMGUI_IMPL_API bool ImGui_ImplVulkan_CreateFontsTexture();
 
 #include "app/app.h"
+#include "audio/audio.h"
 #include "core/input.h"
 #include "xdk/hle.h"
 
@@ -586,6 +587,34 @@ T Cycle(T v, const std::vector<T>& list, int dir) {
 
 constexpr uint32_t kGameFov = 65;
 
+// the monitor the window is on, as its Windows number, desktop size and whether it is the primary
+std::string MonitorText() {
+    std::vector<app::Monitor> list = app::Monitors();
+    void* on = app::GameMonitor();
+    for (const app::Monitor& m : list)
+        if (m.handle == on) {
+            char b[64];
+            std::snprintf(b, sizeof(b), "%u: %uX%u%s", m.number, m.width, m.height, m.primary ? " (PRIMARY)" : "");
+            return b;
+        }
+    return "PRIMARY";
+}
+
+// the next or the previous connected monitor
+void StepMonitor(int dir) {
+    std::vector<uint32_t> numbers;
+    uint32_t now = 0;
+    void* on = app::GameMonitor();
+    for (const app::Monitor& m : app::Monitors()) {
+        numbers.push_back(m.number);
+        if (m.handle == on) now = m.number;
+    }
+    if (numbers.empty()) return;
+    app::Get().monitor = Cycle(now, numbers, dir);
+    app::ApplyDisplay();
+    Dirty();
+}
+
 const Item kItems[] = {
     {"60 FPS", "Gameplay at 60 frames a second instead of the console's 30.",
      [] { return std::string(OnOff(game::g_fps60)); },
@@ -626,6 +655,8 @@ const Item kItems[] = {
          game::g_free_melee_look = !game::g_free_melee_look;
          Dirty();
      }},
+    {"MONITOR", "The monitor the game shows on in Fullscreen and Borderless, and where Windowed opens.",
+     [] { return MonitorText(); }, StepMonitor},
     {"DISPLAY MODE", "Fullscreen, a borderless window over the desktop, or a window.",
      [] {
          switch (app::Get().display_mode) {
@@ -682,6 +713,44 @@ const Item kItems[] = {
      [](int dir) {
          auto& p = app::Get().render_percent;
          p = uint32_t(std::clamp(int(p) + 25 * dir, 50, 200));
+         Dirty();
+     }},
+    {"ANISOTROPIC FILTERING", "Keeps floors and walls sharp at shallow angles.",
+     [] {
+         uint32_t a = app::Get().aniso;
+         if (a == 0) return std::string("AS THE GAME ASKS");
+         char b[16];
+         std::snprintf(b, sizeof(b), "%uX", a);
+         return std::string(b);
+     },
+     [](int dir) {
+         auto& a = app::Get().aniso;
+         a = Cycle<uint32_t>(a, {0, 2, 4, 8, 16}, dir);
+         Dirty();
+     }},
+    {"ASYNC SHADERS", "Builds shaders and pipelines on background threads, so new effects don't stutter.",
+     [] { return std::string(OnOff(app::Get().async_shaders)); },
+     [](int) {
+         app::Get().async_shaders = !app::Get().async_shaders;
+         Dirty();
+     }},
+    {"CUSTOM TEXTURES", "Images in the textures replacement folder beside the exe replace the game's own.",
+     [] { return std::string(OnOff(app::Get().custom_textures)); },
+     [](int) {
+         app::Get().custom_textures = !app::Get().custom_textures;
+         Dirty();
+     }},
+    {"AUDIO OUTPUT", "Automatic follows your speakers.",
+     [] {
+         static const char* kNames[] = {"AUTOMATIC", "STEREO", "SURROUND", "MONO"};
+         uint32_t o = app::Get().audio_output;
+         return std::string(o < 4 ? kNames[o] : "AUTOMATIC");
+     },
+     [](int dir) {
+         auto& o = app::Get().audio_output;
+         o = Cycle<uint32_t>(o, {audio::kOutputAuto, audio::kOutputStereo, audio::kOutputSurround, audio::kOutputMono},
+                             dir);
+         audio::SetOutputMode(o);
          Dirty();
      }},
     {"KEYBOARD AND MOUSE", "Plays with the keyboard and the mouse beside the controller.",
