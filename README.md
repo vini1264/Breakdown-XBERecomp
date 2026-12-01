@@ -12,6 +12,8 @@ This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/Xbox
 - Put your copy of Breakdown in the `assets` folder. This can be an ISO, or the extracted data files with `default.xbe`.
 - Run `Breakdown.exe`. The first start compiles the game's code for your PC, this only happens once.
 - Recomp settings can be changed in game, under **RECOMP SETTINGS** in the title's and the pause menu's options, or with the overlay on **F10**. They're kept in `settings.toml` beside the exe.
+<img width="1366" height="768" alt="image" src="https://github.com/user-attachments/assets/d6521bf1-8c16-447e-ba47-1f1ced736619" />
+
 
 ## Features
 
