@@ -89,6 +89,9 @@ void SetDisplayCrop(float top, float bottom);
 // how much wider than the console's picture it is shown, for a title drawing a wider view into the same frame
 // (anamorphic widescreen); 1 shows it at its own shape
 void SetDisplayStretch(float stretch);
+// the frame shown stretched k times wider for good (anamorphic widescreen): targets are rendered k times larger, so
+// across they land one texel per screen pixel instead of being stretched up; 1 renders at the render scale
+void SetRenderBoost(float k);
 
 // F3: save the next frame, every draw and target, under diag::CaptureDir
 inline std::atomic<bool> g_capture{false};

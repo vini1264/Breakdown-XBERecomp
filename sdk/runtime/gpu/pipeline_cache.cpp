@@ -46,6 +46,10 @@ constexpr int64_t kSaveIdleMs = 10000;
 constexpr uint32_t kKeysMagic = 0x4B504353;  // 'SCPK'
 constexpr uint32_t kKeysVersion = 1;         // bump when the backend's key changes
 constexpr uint64_t kMaxKeysFile = 64ull << 20;
+// <exe>_shader_recipes.bin: the same records, each a shader's recipe (shader_recipes.h), kept whatever shaders.cpp
+// makes of them
+constexpr uint32_t kRecipesMagic = 0x52524353;  // 'SCRR'
+constexpr uint32_t kRecipesVersion = 1;
 
 struct FileHeader {
     uint32_t magic, version;
@@ -79,6 +83,8 @@ struct Keys {
     std::unordered_set<uint64_t> known;
     std::vector<std::vector<uint8_t>> loaded;
     HANDLE file = INVALID_HANDLE_VALUE;
+    uint32_t magic = kKeysMagic, version = kKeysVersion;
+    const char* what = "pipeline keys";
 };
 
 struct Pool {
@@ -111,6 +117,16 @@ Library& L() {
 Keys& K() {
     static Keys* k = new Keys;
     return *k;
+}
+Keys& R() {
+    static Keys* r = [] {
+        Keys* k = new Keys;
+        k->magic = kRecipesMagic;
+        k->version = kRecipesVersion;
+        k->what = "shader recipes";
+        return k;
+    }();
+    return *r;
 }
 Pool& P() {
     static Pool* p = new Pool;
@@ -196,7 +212,7 @@ size_t IndexKeys(Keys& k, const std::vector<uint8_t>& data) {
     if (data.size() < sizeof(FileHeader)) return 0;
     FileHeader fh;
     std::memcpy(&fh, data.data(), sizeof(fh));
-    if (fh.magic != kKeysMagic || fh.version != kKeysVersion) return 0;
+    if (fh.magic != k.magic || fh.version != k.version) return 0;
     size_t good = sizeof(fh);
     while (good + sizeof(KeyRecord) <= data.size()) {
         KeyRecord r;
@@ -209,12 +225,11 @@ size_t IndexKeys(Keys& k, const std::vector<uint8_t>& data) {
     return good;
 }
 
-void OpenKeys(const std::filesystem::path& path) {
-    Keys& k = K();
+void OpenKeys(Keys& k, const std::filesystem::path& path) {
     k.file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL, nullptr);
     if (k.file == INVALID_HANDLE_VALUE) {
-        LOGW("pipeline keys: %s cannot be opened (%lu)", path.string().c_str(), GetLastError());
+        LOGW("%s: %s cannot be opened (%lu)", k.what, path.string().c_str(), GetLastError());
         return;
     }
     std::vector<uint8_t> data;
@@ -224,12 +239,12 @@ void OpenKeys(const std::filesystem::path& path) {
         k.known.clear();
         k.loaded.clear();
         Truncate(k.file, 0);
-        FileHeader fh{kKeysMagic, kKeysVersion};
+        FileHeader fh{k.magic, k.version};
         Append(k.file, &fh, sizeof(fh));
     } else if (good < data.size()) {
         Truncate(k.file, good);
     }
-    LOGI("pipeline keys: %zu from %s", k.loaded.size(), path.filename().string().c_str());
+    LOGI("%s: %zu from %s", k.what, k.loaded.size(), path.filename().string().c_str());
 }
 
 void Run() {
@@ -305,7 +320,8 @@ void OpenShaderFiles() {
     std::filesystem::create_directories(dir, ec);
     OpenShaders(dir / "shaders.bin");
     std::wstring stem = std::filesystem::path(exe).stem().wstring();
-    OpenKeys(dir / (stem + L"_pipeline_keys.bin"));
+    OpenKeys(K(), dir / (stem + L"_pipeline_keys.bin"));
+    OpenKeys(R(), dir / (stem + L"_shader_recipes.bin"));
 }
 
 void Open(ID3D12Device* dev, uint64_t root) {
@@ -402,6 +418,26 @@ void AddPipelineKey(const void* key, size_t size) {
     std::memcpy(out.data(), &r, sizeof(r));
     std::memcpy(out.data() + sizeof(r), key, size);
     Append(k.file, out.data(), out.size());
+}
+
+std::vector<std::vector<uint8_t>> Recipes() {
+    Keys& r = R();
+    std::lock_guard lock(r.lock);
+    return r.loaded;
+}
+
+void AddRecipe(const void* recipe, size_t size) {
+    Keys& r = R();
+    KeyRecord rec{Hash(recipe, size), uint32_t(size), 0};
+    std::lock_guard lock(r.lock);
+    if (!r.known.insert(rec.hash).second) return;
+    const auto* b = static_cast<const uint8_t*>(recipe);
+    r.loaded.emplace_back(b, b + size);
+    if (r.file == INVALID_HANDLE_VALUE) return;
+    std::vector<uint8_t> out(sizeof(rec) + size);
+    std::memcpy(out.data(), &rec, sizeof(rec));
+    std::memcpy(out.data() + sizeof(rec), recipe, size);
+    Append(r.file, out.data(), out.size());
 }
 
 void Post(std::function<void()> job, bool ahead) {

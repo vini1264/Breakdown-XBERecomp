@@ -5,6 +5,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <functional>
+#include <memory>
 #include <windows.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -39,6 +41,7 @@
 #include "gpu/backend_common.h"
 #include "gpu/ext.h"
 #include "gpu/pipeline_cache.h"
+#include "gpu/shader_recipes.h"
 #include "gpu/shaders.h"
 #include "gpu/texture.h"
 #include "gpu/texturedumper.h"
@@ -316,6 +319,7 @@ private:
     void RememberPipeline(const PsoKey& k);
     void DeliverBuilt(uint64_t h, ComPtr<ID3D12PipelineState> pso);
     void WarmPipelines();
+    void WarmRecipes();
     void TakeBuilt();
     // cache::Post for a job that reaches into this backend: one not started when it closes is passed over, and the
     // destructor waits for those running
@@ -590,6 +594,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     CreateHeaps();
     CreateBackBufferViews();
     if (!CreateRootSignature()) return false;
+    WarmRecipes();
     WarmPipelines();
     CreateFrames();
     CreateGammaLut();
@@ -753,7 +758,7 @@ void D3D12Backend::CreateGammaLut() {
 }
 
 void D3D12Backend::LoadSettings() {
-    scale_ = app::RenderScale(guest_h_);
+    scale_ = app::RenderScale(ShownRows(guest_h_)) * RenderBoost();
     texturedumper::Update();
     ext_ = g_extension.get();
     if (ext_) {
@@ -1480,28 +1485,60 @@ float D3D12Backend::TargetScale() const {
 // instead of building them on the render thread. Points are left out: their geometry shader is made at draw time.
 void D3D12Backend::WarmPipelines() {
     std::vector<std::vector<uint8_t>> keys = cache::TakePipelineKeys();
+    // recipes by id, for the shaders shaders.cpp now makes otherwise
+    auto by_id = std::make_shared<std::unordered_map<uint64_t, std::vector<uint8_t>>>();
+    for (auto& r : cache::Recipes()) {
+        uint64_t id = recipes::Id(r);
+        by_id->emplace(id, std::move(r));
+    }
     size_t queued = 0;
     for (const auto& bytes : keys) {
-        if (bytes.size() != sizeof(WarmKey)) continue;
-        WarmKey w;
-        std::memcpy(&w, bytes.data(), sizeof(w));
-        if (w.key.topo == uint32_t(Topology::Points)) continue;
+        WarmKeyRecipes w{};
+        if (bytes.size() == sizeof(WarmKeyRecipes)) std::memcpy(&w, bytes.data(), sizeof(w));
+        else if (bytes.size() == sizeof(WarmKey)) std::memcpy(&w.w, bytes.data(), sizeof(w.w));
+        else continue;
+        if (w.w.key.topo == uint32_t(Topology::Points)) continue;
         queued++;
-        PostJob([this, w] {
-            ComPtr<ID3DBlob> vs = cache::FindShader(w.key.vs, w.vs_check);
-            ComPtr<ID3DBlob> ps = cache::FindShader(w.key.ps, w.ps_check);
+        PostJob([this, w, by_id] {
+            PsoKey key = w.w.key;
+            // its recipe made into this build's source (the disk has the bytecode when shaders.cpp still makes the
+            // same), else, for a key from before recipes, the bytecode it was built with
+            auto shader = [&](uint64_t& hash, uint64_t check, uint64_t recipe, const char* profile) {
+                auto it = recipe ? by_id->find(recipe) : by_id->end();
+                recipes::Kind kind;
+                std::string hlsl;
+                if (it == by_id->end() || !recipes::Source(it->second, kind, hlsl)) return cache::FindShader(hash, check);
+                hash = Register(std::move(hlsl), "main", profile);
+                recipes::Note(it->second, hash);
+                bool pending = false;
+                return ComPtr<ID3DBlob>(EnsureShaderCode(hash, true, pending));
+            };
+            ComPtr<ID3DBlob> vs = shader(key.vs, w.w.vs_check, w.vs_recipe, "vs_5_0");
+            ComPtr<ID3DBlob> ps = shader(key.ps, w.w.ps_check, w.ps_recipe, "ps_5_0");
             if (!vs || !ps) return;
             D3D12_INPUT_ELEMENT_DESC el[16];
-            uint32_t n = FillInputLayout(w.key, el);
+            uint32_t n = FillInputLayout(key, el);
             D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
             d.InputLayout = {el, n};
-            FillPipelineDesc(w.key, vs.Get(), ps.Get(), d);
-            uint64_t h = Hash(&w.key, sizeof(w.key));
+            FillPipelineDesc(key, vs.Get(), ps.Get(), d);
+            uint64_t h = Hash(&key, sizeof(key));
             ComPtr<ID3D12PipelineState> pso = cache::BuildPipeline(dev_.Get(), d, h);
-            if (pso) DeliverBuilt(h, std::move(pso));
+            if (!pso) return;
+            if (key.vs != w.w.key.vs || key.ps != w.w.key.ps) RememberPipeline(key);  // under its new sources
+            DeliverBuilt(h, std::move(pso));
         });
     }
     if (queued) LOGI("d3d12: %zu pipelines from earlier runs being built", queued);
+}
+
+// every shader recipe kept made into this build's source and compiled, behind the draws' own
+void D3D12Backend::WarmRecipes() {
+    recipes::Warm([this](recipes::Kind k, std::string hlsl) {
+        return Register(std::move(hlsl), "main", k == recipes::kVertex ? "vs_5_0" : "ps_5_0");
+    }, [this](uint64_t hash) {
+        bool pending = false;
+        EnsureShaderCode(hash, true, pending);
+    }, [this](std::function<void()> job) { PostJob(std::move(job)); });
 }
 
 void D3D12Backend::PostJob(std::function<void()> job, bool ahead) {
@@ -1546,13 +1583,13 @@ ComPtr<ID3D12PipelineState> D3D12Backend::CreatePipeline(const PsoKey& k, uint64
 // remembered for the next start's warm up, with the source checks that find its shaders on disk (any thread)
 void D3D12Backend::RememberPipeline(const PsoKey& k) {
     if (k.topo == uint32_t(Topology::Points)) return;
-    WarmKey w{k, 0, 0};
+    WarmKeyRecipes w{{k, 0, 0}, recipes::RecipeOf(k.vs), recipes::RecipeOf(k.ps)};
     {
         std::lock_guard lock(shader_lock_);
         auto vs = shaders_.find(k.vs), ps = shaders_.find(k.ps);
         if (vs == shaders_.end() || ps == shaders_.end()) return;
-        w.vs_check = vs->second.check;
-        w.ps_check = ps->second.check;
+        w.w.vs_check = vs->second.check;
+        w.w.ps_check = ps->second.check;
     }
     cache::AddPipelineKey(&w, sizeof(w));
 }
@@ -1989,8 +2026,9 @@ uint32_t D3D12Backend::EnsureStageSamplers(const State& s, const DrawTextures& s
 void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh, bool compile) {
     auto vit = shader_src_.find(sh.vkey);
     if (vit == shader_src_.end()) {
-        std::string src = ReversedDepthHlsl(VertexHlsl(s, a, sh));
-        uint64_t vh = Register(sh.quad ? QuadHlsl(std::move(src)) : src, "main", "vs_5_0");
+        VertexInputs v{sh.prog ? &s.vs->program : nullptr, a.regs, a.decode, sh.prog, sh.sprite, a.pretransformed, sh.fk};
+        uint64_t vh = Register(VertexSource(v, sh.quad), "main", "vs_5_0");
+        recipes::Note(recipes::Vertex(v, sh.quad), vh);  // made again at the next start whatever shaders.cpp makes of it
         vit = shader_src_.emplace(sh.vkey, vh).first;
     }
     sh.vh = vit->second;
@@ -2015,7 +2053,11 @@ bool D3D12Backend::BindStageTexturesAndTargets(const State& s, DrawTextures& sta
 void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh, bool compile) {
     // pixel shaders share the map with vertex shaders, the salt keeps their keys apart
     auto pit = shader_src_.find(sh.pkey ^ kPixelKeySalt);
-    if (pit == shader_src_.end()) pit = shader_src_.emplace(sh.pkey ^ kPixelKeySalt, Register(PixelHlsl(pk), "main", "ps_5_0")).first;
+    if (pit == shader_src_.end()) {
+        uint64_t ph = Register(PixelHlsl(pk), "main", "ps_5_0");
+        recipes::Note(recipes::Pixel(pk), ph);
+        pit = shader_src_.emplace(sh.pkey ^ kPixelKeySalt, ph).first;
+    }
     sh.ph = pit->second;
     sh.ps_code = EnsureShaderCode(sh.ph, compile, sh.pending);
 }
@@ -2777,7 +2819,7 @@ void D3D12Backend::WaitGpuFrame(uint64_t n) {
 void D3D12Backend::ApplySettings() {
     async_ = app::Get().async_shaders;
     if (texturedumper::Update()) ReleasePackTextures();
-    float want = app::RenderScale(guest_h_);
+    float want = app::RenderScale(ShownRows(guest_h_)) * RenderBoost();
     bool remake = ext_ && ext_->Settings();
     if (std::fabs(want - scale_) > 1e-4f || remake) {
         Flush();

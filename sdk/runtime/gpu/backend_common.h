@@ -140,6 +140,14 @@ struct WarmKey {
     uint64_t ps_check;
 };
 static_assert(sizeof(WarmKey) == 200);
+// with its shaders' recipes (shader_recipes.h): a pipeline whose shaders shaders.cpp now makes otherwise is made
+// again from them, at the new sources, instead of left out
+struct WarmKeyRecipes {
+    WarmKey w;
+    uint64_t vs_recipe;
+    uint64_t ps_recipe;
+};
+static_assert(sizeof(WarmKeyRecipes) == 216);
 
 // Blit's settings past the source and its rectangle
 struct BlitOptions {
@@ -252,6 +260,9 @@ struct DisplayCrop {
     float top, bottom, stretch;
 };
 DisplayCrop CurrentDisplayCrop();
+// the back buffer's rows the window shows, the display crop left out: what the render scale fits to the screen
+float ShownRows(uint32_t guest_h);
+float RenderBoost();  // SetRenderBoost's
 // the frame's picture in the back buffer, w x h: the viewport (x, y, width, height) and the source rect in uv
 // (x, y, width, height), 16:9 when the console reports a widescreen display, else 4:3, cropped and stretched
 void FrameViewport(float w, float h, float vp[4], float uv[4]);
@@ -338,6 +349,17 @@ DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);
 void EnsureProgramHash(const State& s);
 uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh);
 std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh);
+// what a vertex shader's HLSL is made from, the draw's state aside (shader_recipes.h keeps it)
+struct VertexInputs {
+    const std::vector<uint32_t>* program = nullptr;  // the vertex program's microcode, with prog
+    uint16_t regs = 0;
+    uint64_t decode = 0;
+    bool prog = false, sprite = false, pretransformed = false;
+    FixedKey fk;  // without prog
+};
+std::string VertexHlslFrom(const VertexInputs& v);
+// the source a backend registers: depth reversed, then QuadHlsl for a screen quad
+std::string VertexSource(const VertexInputs& v, bool quad);
 std::string SpriteHlsl();
 void KeyBlend(const State& s, PsoKey& k);
 void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, PsoKey& k);

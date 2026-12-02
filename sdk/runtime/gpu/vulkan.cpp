@@ -31,6 +31,7 @@
 #include "core/log.h"
 #include "gpu/backend_common.h"
 #include "gpu/pipeline_cache.h"
+#include "gpu/shader_recipes.h"
 #include "gpu/spirv.h"
 #include "gpu/texturedumper.h"
 #include "kernel/kernel.h"
@@ -911,9 +912,16 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     CreateDummies();
     CreateSamplers();
     if (!InitUi()) return false;
-    scale_ = app::RenderScale(guest_h_);
+    scale_ = app::RenderScale(ShownRows(guest_h_)) * RenderBoost();
     texturedumper::Update();
     LOGR("vulkan: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
+    // every shader recipe kept made into this build's source and compiled, behind the draws' own
+    recipes::Warm([this](recipes::Kind k, std::string hlsl) {
+        return shaders_.Register(std::move(hlsl), "main", k == recipes::kVertex ? "vs_6_0" : "ps_6_0");
+    }, [this](uint64_t hash) {
+        bool pending = false;
+        shaders_.EnsureCode(hash, true, pending);
+    }, [this](std::function<void()> job) { PostJob(std::move(job)); });
     started_ = true;
     g_started++;
     return true;
@@ -2107,9 +2115,10 @@ bool VulkanBackend::BindTargets(const State& s) {
 void VulkanBackend::EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh) {
     auto vit = shader_src_.find(sh.vkey);
     if (vit == shader_src_.end()) {
-        std::string src = ReversedDepthHlsl(VertexHlsl(s, a, sh));
-        if (sh.quad) src = QuadHlsl(std::move(src));
-        vit = shader_src_.emplace(sh.vkey, shaders_.Register(std::move(src), "main", "vs_6_0")).first;
+        VertexInputs v{sh.prog ? &s.vs->program : nullptr, a.regs, a.decode, sh.prog, sh.sprite, a.pretransformed, sh.fk};
+        uint64_t vh = shaders_.Register(VertexSource(v, sh.quad), "main", "vs_6_0");
+        recipes::Note(recipes::Vertex(v, sh.quad), vh);  // made again at the next start whatever shaders.cpp makes of it
+        vit = shader_src_.emplace(sh.vkey, vh).first;
     }
     sh.vh = vit->second;
 }
@@ -2398,8 +2407,11 @@ void VulkanBackend::ReleasePackTextures() {
 void VulkanBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
     // pixel shaders share the map with vertex shaders, the salt keeps their keys apart
     auto pit = shader_src_.find(sh.pkey ^ kPixelKeySalt);
-    if (pit == shader_src_.end())
-        pit = shader_src_.emplace(sh.pkey ^ kPixelKeySalt, shaders_.Register(PixelHlsl(pk), "main", "ps_6_0")).first;
+    if (pit == shader_src_.end()) {
+        uint64_t ph = shaders_.Register(PixelHlsl(pk), "main", "ps_6_0");
+        recipes::Note(recipes::Pixel(pk), ph);
+        pit = shader_src_.emplace(sh.pkey ^ kPixelKeySalt, ph).first;
+    }
     sh.ph = pit->second;
 }
 
@@ -3407,7 +3419,7 @@ void VulkanBackend::ApplySettings() {
     async_ = app::Get().async_shaders;
     SaveCacheWhenIdle();
     if (texturedumper::Update()) ReleasePackTextures();
-    float want = app::RenderScale(guest_h_);
+    float want = app::RenderScale(ShownRows(guest_h_)) * RenderBoost();
     if (std::fabs(want - scale_) <= 1e-4f) return;
     ReleaseTargets();
     scale_ = want;

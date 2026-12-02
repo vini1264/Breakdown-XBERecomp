@@ -36,6 +36,10 @@ void SaveWhenIdle();
 std::vector<std::vector<uint8_t>> TakePipelineKeys();
 void AddPipelineKey(const void* key, size_t size);
 
+// the recipes of every shader this executable drew before (shader_recipes.h) and since, kept on disk as they come
+std::vector<std::vector<uint8_t>> Recipes();
+void AddRecipe(const void* recipe, size_t size);
+
 // runs job on a build thread; ahead: before the jobs already waiting
 void Post(std::function<void()> job, bool ahead = false);
 

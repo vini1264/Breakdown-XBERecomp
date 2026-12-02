@@ -25,6 +25,7 @@ inline const char* RendererName(Renderer r) {
 Renderer DefaultRenderer();  // Vulkan on Wine and Proton, Direct3D 12 where it runs, else Direct3D 11
 
 struct Settings {
+    uint32_t monitor = 0;            // the Windows display number the window shows on; 0, or one not connected, the primary
     DisplayMode display_mode = DisplayMode::Borderless;
     uint32_t width = 0, height = 0;  // 0 is the desktop mode
     uint32_t render_percent = 100;   // of the output height
@@ -49,9 +50,19 @@ void ApplyDisplay();  // any thread
 struct Mode {
     uint32_t width, height;
 };
+// a connected monitor, by its Windows display number (\\.\DISPLAYn)
+struct Monitor {
+    uint32_t number;
+    uint32_t width, height;  // its desktop mode
+    bool primary;
+    void* handle;  // HMONITOR
+};
+std::vector<Monitor> Monitors();  // by number
+void* GameMonitor();  // the monitor setting's, the primary when it is 0 or not connected
+std::wstring MonitorDevice();  // GameMonitor's device name, for its display modes
 Mode Desktop();
 Mode Output();
-float RenderScale(uint32_t guest_height);
+float RenderScale(float guest_rows);
 // the output is 3:2 or wider: the console reports a widescreen TV and the frame is shown 16:9, else 4:3 as on a 4:3 TV
 bool Widescreen();
 

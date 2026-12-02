@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <atomic>
 #include <cstdio>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -28,6 +29,7 @@ extern bool g_widescreen;      // widescreen.cpp
 extern bool g_free_melee_look;  // keyboard_mouse.cpp
 void ApplyFrameRate();         // frame_rate.cpp
 void ApplyLetterbox();         // letterbox.cpp
+void ApplyRenderBoost();       // widescreen.cpp
 // keyboard_mouse.cpp
 void KbmMessage(uint32_t msg, intptr_t lp);
 void KbmPad(int port, input::Pad& pad, bool menu_open);
@@ -55,13 +57,17 @@ bool& g_dirty = game::g_menu_dirty;
 constexpr uint32_t kGameFov = 65;  // the camera's own, the fov setting's 0
 constexpr int kFovMin = 50, kFovMax = 120;
 
-// the primary monitor's modes, largest first, each size once
+// the game's monitor's modes, largest first, each size once
 std::vector<std::pair<uint32_t, uint32_t>> Resolutions() {
     static std::vector<std::pair<uint32_t, uint32_t>> list;
-    if (!list.empty()) return list;
+    static std::wstring device;
+    std::wstring now = app::MonitorDevice();
+    if (!list.empty() && now == device) return list;
+    list.clear();
+    device = now;
     DEVMODEW dm{};
     dm.dmSize = sizeof(dm);
-    for (DWORD i = 0; EnumDisplaySettingsW(nullptr, i, &dm); i++) {
+    for (DWORD i = 0; EnumDisplaySettingsW(device.empty() ? nullptr : device.c_str(), i, &dm); i++) {
         if (dm.dmPelsWidth < 640 || dm.dmPelsHeight < 480) continue;
         std::pair<uint32_t, uint32_t> m{dm.dmPelsWidth, dm.dmPelsHeight};
         if (std::find(list.begin(), list.end(), m) == list.end()) list.push_back(m);
@@ -123,7 +129,29 @@ void GameSection() {
 
 void DisplaySection(app::Settings& s) {
     if (!ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    bool display = Pick<app::DisplayMode>("Mode", s.display_mode,
+    bool display = false;
+    {
+        std::vector<app::Monitor> monitors = app::Monitors();
+        void* on = app::GameMonitor();
+        auto text = [](const app::Monitor& m) {
+            char b[64];
+            std::snprintf(b, sizeof(b), "%u: %ux%u%s", m.number, m.width, m.height, m.primary ? " (primary)" : "");
+            return std::string(b);
+        };
+        std::string current = "Primary";
+        for (const app::Monitor& m : monitors)
+            if (m.handle == on) current = text(m);
+        if (ImGui::BeginCombo("Monitor", current.c_str())) {
+            for (const app::Monitor& m : monitors)
+                if (ImGui::Selectable(text(m).c_str(), m.handle == on) && m.handle != on) {
+                    s.monitor = m.number;
+                    display = true;
+                }
+            ImGui::EndCombo();
+        }
+        Hint("The monitor the game shows on in Fullscreen and Borderless, and where Windowed opens.");
+    }
+    display |= Pick<app::DisplayMode>("Mode", s.display_mode,
                                           {{app::DisplayMode::Fullscreen, "Fullscreen"},
                                            {app::DisplayMode::Borderless, "Borderless"},
                                            {app::DisplayMode::Windowed, "Windowed"}});
@@ -205,6 +233,7 @@ void AudioSection(app::Settings& s) {
 namespace game {
 // GameInfo::ui: each frame inside the ImGui frame
 void MenuUi(double fps) {
+    ApplyRenderBoost();
     ImGuiIO& io = ImGui::GetIO();
     app::Settings& s = app::Get();
     bool open = g_open;

@@ -46,6 +46,19 @@ float WideStretch() {
     return std::max(1.0f, window / picture);
 }
 
+// What widescreen stretches the frame by in play, the menus' and movies' 4:3 aside: the targets are rendered that
+// much larger, so the stretched picture keeps a texel per screen pixel across (and is shrunk to fit down)
+void ApplyRenderBoost() {
+    float k = 1.0f;
+    RECT rc{};
+    if (g_widescreen && GetClientRect(static_cast<HWND>(app::Window()), &rc) && rc.bottom > rc.top) {
+        float window = float(rc.right - rc.left) / float(rc.bottom - rc.top);
+        float picture = g_crop_letterbox ? 640.0f / 448.0f : 4.0f / 3.0f;
+        k = std::max(1.0f, window / picture);
+    }
+    gpu::SetRenderBoost(k);
+}
+
 // The frame shown k times wider than 4:3. The display takes 16:9 for the frame when the output is widescreen (the
 // console is told so, for titles that draw anamorphic), but Breakdown draws 4:3 whatever it is told: k is made
 // relative to the shape the display assumes.

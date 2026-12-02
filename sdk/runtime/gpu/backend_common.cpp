@@ -265,7 +265,13 @@ void SetDisplayCrop(float top, float bottom) {
 
 void SetDisplayStretch(float stretch) { g_stretch = std::clamp(stretch, 0.25f, 4.0f); }
 
+std::atomic<float> g_boost{1};
+void SetRenderBoost(float k) { g_boost = std::clamp(k, 1.0f, 4.0f); }
+float RenderBoost() { return g_boost; }
+
 DisplayCrop CurrentDisplayCrop() { return {g_crop_top, g_crop_bottom, g_stretch}; }
+
+float ShownRows(uint32_t guest_h) { return float(guest_h) * (1.0f - g_crop_top - g_crop_bottom); }
 
 void FrameViewport(float w, float h, float vp[4], float uv[4]) {
     // a crop keeps the width and shows fewer rows
@@ -416,12 +422,23 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     return vkey;
 }
 
-std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
-    if (sh.prog) {
-        std::string src = VertexProgramHlsl(s.vs->program, a.regs, a.decode);
-        return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
+std::string VertexHlslFrom(const VertexInputs& v) {
+    if (v.prog) {
+        std::string src = VertexProgramHlsl(*v.program, v.regs, v.decode);
+        return v.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
-    return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
+    return FixedVertexHlsl(v.regs, v.pretransformed, v.decode, v.fk);
+}
+
+std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
+    VertexInputs v{sh.prog ? &s.vs->program : nullptr, a.regs, a.decode, sh.prog, sh.sprite, a.pretransformed, sh.fk};
+    return VertexHlslFrom(v);
+}
+
+// as each backend registers a draw's vertex shader
+std::string VertexSource(const VertexInputs& v, bool quad) {
+    std::string src = ReversedDepthHlsl(VertexHlslFrom(v));
+    return quad ? QuadHlsl(std::move(src)) : src;
 }
 
 void KeyBlend(const State& s, PsoKey& k) {

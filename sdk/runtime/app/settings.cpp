@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cwctype>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -60,6 +61,7 @@ void Load() {
     } catch (...) {
         return;
     }
+    s.monitor = t["monitor"].value_or(s.monitor);
     std::string mode = t["display_mode"].value_or(std::string(kModes[uint32_t(s.display_mode)]));
     for (uint32_t i = 0; i < 3; i++)
         if (mode == kModes[i]) s.display_mode = DisplayMode(i);
@@ -88,7 +90,8 @@ namespace {
 
 toml::table Table() {
     const Settings& s = Get();
-    toml::table t{{"display_mode", kModes[uint32_t(s.display_mode)]},
+    toml::table t{{"monitor", int64_t(s.monitor)},
+                  {"display_mode", kModes[uint32_t(s.display_mode)]},
                   {"width", int64_t(s.width)},
                   {"height", int64_t(s.height)},
                   {"render_percent", int64_t(s.render_percent)},
@@ -131,8 +134,47 @@ void LogSettings() {
         if (!line.empty()) LOGR("  %s", line.c_str());
 }
 
+std::vector<Monitor> Monitors() {
+    std::vector<Monitor> list;
+    EnumDisplayMonitors(
+        nullptr, nullptr,
+        [](HMONITOR mon, HDC, LPRECT, LPARAM out) -> BOOL {
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof(mi);
+            if (!GetMonitorInfoW(mon, &mi)) return TRUE;
+            const wchar_t* digits = mi.szDevice + wcslen(mi.szDevice);
+            while (digits > mi.szDevice && iswdigit(digits[-1])) digits--;
+            Monitor m{uint32_t(_wtoi(digits)), uint32_t(mi.rcMonitor.right - mi.rcMonitor.left),
+                      uint32_t(mi.rcMonitor.bottom - mi.rcMonitor.top), (mi.dwFlags & MONITORINFOF_PRIMARY) != 0, mon};
+            DEVMODEW dm{};
+            dm.dmSize = sizeof(dm);
+            if (EnumDisplaySettingsW(mi.szDevice, ENUM_REGISTRY_SETTINGS, &dm)) {
+                m.width = dm.dmPelsWidth;
+                m.height = dm.dmPelsHeight;
+            }
+            reinterpret_cast<std::vector<Monitor>*>(out)->push_back(m);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&list));
+    std::sort(list.begin(), list.end(), [](const Monitor& a, const Monitor& b) { return a.number < b.number; });
+    return list;
+}
+
+void* GameMonitor() {
+    if (uint32_t want = Get().monitor)
+        for (const Monitor& m : Monitors())
+            if (m.number == want) return m.handle;
+    return MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+}
+
+std::wstring MonitorDevice() {
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    return GetMonitorInfoW(static_cast<HMONITOR>(GameMonitor()), &mi) ? std::wstring(mi.szDevice) : std::wstring();
+}
+
 Mode Desktop() {
-    HMONITOR mon = MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR mon = static_cast<HMONITOR>(GameMonitor());
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof(mi);
     DEVMODEW dm{};
@@ -154,6 +196,7 @@ Mode CachedOutput() {
     struct Key {
         uint32_t width;
         uint32_t height;
+        uint32_t setting;  // the monitor setting
         HMONITOR monitor;
         bool operator==(const Key&) const = default;
     };
@@ -161,7 +204,7 @@ Mode CachedOutput() {
     static Key key{};
     static Mode mode{};
     const Settings& s = Get();
-    Key now{s.width, s.height, MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY)};
+    Key now{s.width, s.height, s.monitor, MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY)};
     std::lock_guard<std::mutex> guard(lock);
     if (!(now == key) || !mode.height) {
         key = now;
@@ -176,9 +219,11 @@ bool Widescreen() {
     return m.width * 2 >= m.height * 3;  // 3:2 or wider
 }
 
-float RenderScale(uint32_t guest_height) {
+// guest_rows: the console rows the window shows (the back buffer's height less a display crop), so a picture at
+// 100% lands one texel per screen pixel instead of being stretched up from fewer
+float RenderScale(float guest_rows) {
     float h = CachedOutput().height * (Get().render_percent / 100.0f);
-    return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
+    return guest_rows > 0 ? std::max(h / guest_rows, 0.1f) : 1.0f;
 }
 
 }  // namespace app
