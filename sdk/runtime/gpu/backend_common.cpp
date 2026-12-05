@@ -458,9 +458,60 @@ bool SetsDepthAsClear(const State& s) {
            SimpleState(s, kMZFunc) == kZFuncAlways;
 }
 
-uint32_t DepthLayer(const State& s, Topology topology, uint32_t count, bool frame_depth, DepthLayers& run) {
-    constexpr uint32_t kZFuncLess = 0x201, kZFuncEqual = 0x202, kZFuncLessEqual = 0x203;  // NV097_SET_DEPTH_FUNC
+namespace {
+
+// a draw's mesh: its vertex count, layout, indices and positions (input register 0, sampled), equal for the same mesh
+// drawn again whatever its other inputs hold (the clipboard's pages differ in their texture coordinates). Float
+// positions are taken to 1/1024: the pages are meshes of their own, a few of their positions apart in the last bit
+// (exact, those pieces were told from the page under them and it kept coming through); without the positions, every
+// strip of as many vertices matched and the observation windows' glass came and went
+uint64_t GeometrySig(const Assembled& a) {
+    constexpr uint8_t kFloat4 = 2, kFloat3 = 6, kFloat2 = 16;  // DXGI_FORMAT_R32G32B32A32_FLOAT, ...
+    if (!(a.regs & 1)) return 0;
+    const VertexElement& e = a.elements[0];
+    const VertexBuffer& b = a.buffers[e.buffer];
+    if (!b.src || !b.stride || e.offset >= b.stride) return 0;
+    uint32_t n = b.bytes / b.stride;
+    uint32_t key[6] = {n, b.stride, e.offset, a.index_count, a.draw_count, uint32_t(a.regs)};
+    uint64_t h = Hash(key, sizeof(key));
+    uint32_t floats = e.format == kFloat4 ? 4 : e.format == kFloat3 ? 3 : e.format == kFloat2 ? 2 : 0;
+    uint32_t take = std::min<uint32_t>(b.stride - e.offset, 12);
+    if (floats) take = std::min(take, floats * 4) & ~3u;
+    constexpr uint32_t kSamples = 32;
+    uint32_t step = std::max<uint32_t>(n / kSamples, 1);
+    for (uint32_t v = 0; v < n; v += step) {
+        const uint8_t* p = b.src + size_t(v) * b.stride + e.offset;
+        if (!floats) {
+            h = Hash(p, take, h);
+            continue;
+        }
+        int32_t q[3] = {};
+        for (uint32_t c = 0; c < take / 4; c++) {
+            float f;
+            std::memcpy(&f, p + c * 4, 4);
+            q[c] = std::isfinite(f) ? int32_t(std::lround(std::clamp(f, -1e6f, 1e6f) * 1024.0f)) : 0;
+        }
+        h = Hash(q, sizeof(q), h);
+    }
+    if (a.index_src && a.index_count) {
+        uint32_t bytes = std::min<uint32_t>(a.index_count, 256) * (a.index16 ? 2 : 4);
+        h = Hash(a.index_src, bytes, h);
+    }
+    return h ? h : 1;
+}
+
+}  // namespace
+
+uint32_t DepthLayer(const State& s, const Assembled& a, uint32_t count, bool frame_depth, uint64_t frame,
+                    DepthLayers& run) {
+    constexpr uint32_t kZFuncLess = 0x201, kZFuncEqual = 0x202;  // NV097_SET_DEPTH_FUNC
     constexpr uint32_t kMost = 15;
+    constexpr uint32_t kMostRepeat = 4;
+    const Topology topology = a.topology;
+    if (run.frame != frame) {
+        run.repeats.clear();
+        run.frame = frame;
+    }
     if (frame_depth && s.rs[kRsZEnable] && !OffsetsPolygons(s, topology)) {  // z or w buffer alike
         uint32_t f = SimpleState(s, kMZFunc);
         bool write = SimpleState(s, kMZWriteEnable) != 0;
@@ -482,8 +533,29 @@ uint32_t DepthLayer(const State& s, Topology topology, uint32_t count, bool fram
             run.lit = true;
             return run.level;
         }
+        // geometry drawn again: one step over its last draw; an equal test on it, the most lift and less or equal
+        bool repeat_test = (write && f == kZFuncLessEqual) || (!write && f == kZFuncEqual);
+        if (s.rs[kRsZEnable] == kZUseW && topology == Topology::Triangles && repeat_test) {
+            if (uint64_t sig = GeometrySig(a)) {
+                auto it = run.repeats.find(sig);
+                uint32_t out = 0;
+                if (write) {
+                    uint32_t lift = it == run.repeats.end() ? 0 : std::min(it->second.last + 1, kMostRepeat);
+                    DepthLayers::Repeat& r = run.repeats[sig];
+                    r.last = lift;
+                    r.most = std::max(r.most, lift);
+                    if (lift) out = kRepeatLift | lift;
+                } else if (it != run.repeats.end() && it->second.most) {
+                    out = kRepeatLift | kRepeatEqual | it->second.most;
+                }
+                run.level = 0;
+                run.light_next = run.lit = false;
+                return out;
+            }
+        }
     }
-    run = {};
+    run.level = 0;
+    run.light_next = run.lit = false;
     return 0;
 }
 
@@ -646,6 +718,9 @@ void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, 
     c.zparams[0] = r.near_w / (r.far_w - r.near_w);
     c.zparams[1] = r.far_w;
     c.zparams[2] = sh.prog ? units : units * r.far_w / s.zscale;
+    // geometry drawn again (DepthLayer): nearer by its steps, each kRepeatStep of the clip w, as the depth is
+    // zparams.x * (zparams.y - w - zparams.z) / w
+    if (sh.repeat & kRepeatLift) c.zparams[2] -= float(sh.repeat & kRepeatSteps) * kRepeatStep * r.far_w;
 }
 
 // A small draw whose every float2 input lies in 0..1: sprites, HUD pieces, text, full screen passes. The console's

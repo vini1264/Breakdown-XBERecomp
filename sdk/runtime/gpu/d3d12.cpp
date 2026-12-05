@@ -1492,11 +1492,16 @@ void D3D12Backend::WarmPipelines() {
         by_id->emplace(id, std::move(r));
     }
     size_t queued = 0;
+    std::vector<WarmKeyRecipes> todo;
     for (const auto& bytes : keys) {
         WarmKeyRecipes w{};
         if (bytes.size() == sizeof(WarmKeyRecipes)) std::memcpy(&w, bytes.data(), sizeof(w));
         else if (bytes.size() == sizeof(WarmKey)) std::memcpy(&w.w, bytes.data(), sizeof(w.w));
         else continue;
+        todo.push_back(w);
+        if (EqualTwin(w.w.key)) todo.push_back(w);
+    }
+    for (const WarmKeyRecipes& w : todo) {
         if (w.w.key.topo == uint32_t(Topology::Points)) continue;
         queued++;
         PostJob([this, w, by_id] {
@@ -2373,7 +2378,9 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     }
     PixelKey pk = MakePixelKey(s, stages.info);
     pk.quad = sh.quad;
-    pk.qdepth = DepthLayer(s, a.topology, count, draw_ds_ && FrameDepth(*draw_ds_), depth_layers_);
+    uint32_t lift = DepthLayer(s, a, count, draw_ds_ && FrameDepth(*draw_ds_), presents_, depth_layers_);
+    sh.repeat = lift & kRepeatLift ? lift : 0;  // geometry drawn again: the vertex shader's constants
+    pk.qdepth = lift & kRepeatLift ? 0 : lift;  // a blended layer: its pixel shader
     sh.pkey = PixelKeyHash(pk);
     EnsurePixelShader(pk, sh, wait);
     if (!sh.pending && (!sh.vs_code || !sh.ps_code)) {
@@ -2384,6 +2391,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // pipeline
     PsoKey k;
     BuildPipelineKey(s, a, sh.vh, sh.ph, k);
+    if (sh.repeat & kRepeatEqual) k.zfunc = kZFuncLessEqual;  // DepthLayer: an equal test on geometry drawn again
     k.sprite = sh.sprite;
     if (k.blend && diag::SkipBlend(k.src, k.dst)) {
         dropped("XBE_SKIP_BLEND");

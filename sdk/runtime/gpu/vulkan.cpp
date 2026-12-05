@@ -2485,10 +2485,15 @@ void VulkanBackend::WarmPipelines() {
     }
     std::unordered_set<uint64_t> seen;  // keys from more than one renderer meet again under these shaders
     size_t queued = 0;
+    std::vector<WarmKeyRecipes> todo;
     for (const auto& bytes : keys) {
         if (bytes.size() != sizeof(WarmKeyRecipes)) continue;
         WarmKeyRecipes w{};
         std::memcpy(&w, bytes.data(), sizeof(w));
+        todo.push_back(w);
+        if (EqualTwin(w.w.key)) todo.push_back(w);
+    }
+    for (const WarmKeyRecipes& w : todo) {
         if (!w.vs_recipe || !w.ps_recipe || !by_id->count(w.vs_recipe) || !by_id->count(w.ps_recipe)) continue;
         // the key past its shaders' hashes (vs and ps lead PsoKey), with its recipes in their place
         uint64_t same = Hash(&w.w.key.regs, sizeof(PsoKey) - 2 * sizeof(uint64_t)) ^ (w.vs_recipe * 31 + w.ps_recipe);
@@ -2834,7 +2839,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (!BindStageTexturesAndTargets(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
     pk.quad = sh.quad;
-    pk.qdepth = DepthLayer(s, a.topology, count, draw_ds_ && FrameDepth(*draw_ds_), depth_layers_);
+    uint32_t lift = DepthLayer(s, a, count, draw_ds_ && FrameDepth(*draw_ds_), presents_, depth_layers_);
+    sh.repeat = lift & kRepeatLift ? lift : 0;  // geometry drawn again: the vertex shader's constants
+    pk.qdepth = lift & kRepeatLift ? 0 : lift;  // a blended layer: its pixel shader
     sh.pkey = PixelKeyHash(pk);
     EnsurePixelShader(pk, sh);
 
@@ -2843,6 +2850,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     // loads, left black for good if their draws were missed), and their few shaders cost little to wait for
     PsoKey k;
     BuildPipelineKey(s, a, sh.vh, sh.ph, k);
+    if (sh.repeat & kRepeatEqual) k.zfunc = kZFuncLessEqual;  // DepthLayer: an equal test on geometry drawn again
     k.sprite = sh.sprite;
     bool once = bound_rt_ && bound_rt_->gw <= kOnceTargetMax && bound_rt_->gh <= kOnceTargetMax;
     bool wait = !async_ || cap_.file || once;

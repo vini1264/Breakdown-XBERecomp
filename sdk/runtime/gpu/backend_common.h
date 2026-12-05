@@ -180,6 +180,7 @@ struct DrawShaders {
     ID3DBlob* vs_code = nullptr;
     ID3DBlob* ps_code = nullptr;
     bool pending = false;  // a shader still on the build threads (async_shaders)
+    uint32_t repeat = 0;   // DepthLayer's lift for geometry drawn again (kRepeatLift), not a shader's
 };
 
 // the render target's console size in pixels, or the depth buffer's without one
@@ -274,6 +275,7 @@ constexpr uint32_t kDrawnSigMax = 16384;
 // Breakdown's cube map faces are drawn once as an area loads: their shaders are built at once even with async
 constexpr uint32_t kOnceTargetMax = 64;
 constexpr uint32_t kZFuncAlways = 0x207;  // NV097_SET_DEPTH_FUNC: always
+constexpr uint32_t kZFuncLessEqual = 0x203;  // NV097_SET_DEPTH_FUNC: less or equal
 // a z buffer draw setting every depth it covers (compare always, written), as a clear: w buffer draws after it
 // compare with its depths (FillDepthConstants's depth_quad)
 bool SetsDepthAsClear(const State& s);
@@ -288,12 +290,43 @@ bool SetsDepthAsClear(const State& s);
 // frame depth in the w buffer that writes depth, tests less or less equal and blends (with every blended surface that
 // writes depth lifted, the glass shards came and went); an equal test right after one is its light; anything else
 // ends the run.
+//
+// Geometry drawn again in the same place (Breakdown's clipboard: the page being read and the page under it, the same
+// mesh bent by bones a hair apart, each with its shadow pass of depth test equal after it). The console's w buffer
+// steps are whole units of the clip w there, so the two pages round to one depth and the later, tested less or equal,
+// is drawn over the earlier; the float depth here keeps the hundredths of a step between them and the page under it
+// came through the page read in patches. So a draw whose positions and indices repeat a draw of the frame's, writing
+// depth and tested less or equal in the w buffer, is lifted one step more than that draw was. The same mesh is also
+// drawn in several places (Breakdown's gas tanks, three of one model), each a step over the last, and their shadow
+// passes, tested equal, come after all of them: no one lift fits every copy, so an equal test on geometry lifted this
+// frame is lifted by the most and tested less or equal, which passes on whichever copy's own depth (all it can be
+// behind is a hair of the copy itself). A step is kRepeatStep of the clip w, taken off in the vertex shader through
+// the polygon offset (FillDepthConstants): no shader of its own, so no recipe the runs so far have not kept.
+// DepthLayer's result: kRepeatLift plus the steps, kRepeatEqual for those equal tests (DrawShaders::repeat)
+constexpr uint32_t kRepeatLift = 0x80;
+constexpr uint32_t kRepeatEqual = 0x40;
+constexpr uint32_t kRepeatSteps = 0x3F;
+constexpr float kRepeatStep = 1.0f / 8192.0f;  // the clipboard's pages are a fiftieth of this apart and less
+// a pipeline key of an equal test without depth writes: made the less or equal twin those draws get on geometry drawn
+// again, so the warm up builds it beside the key the runs kept (the runs before the lift kept none of the twins)
+inline bool EqualTwin(PsoKey& k) {
+    constexpr uint32_t kZFuncEqual = 0x202;
+    if (!k.zen || k.zwrite || k.zfunc != kZFuncEqual) return false;
+    k.zfunc = kZFuncLessEqual;
+    return true;
+}
 struct DepthLayers {
     uint32_t level = 0;       // the run's last layer
     bool light_next = false;  // the draw before was a layer
     bool lit = false;         // the draw before was a layer's light
+    uint64_t frame = ~0ull;   // the frame the repeats are of
+    struct Repeat {
+        uint32_t last = 0, most = 0;  // the steps its last draw was lifted, the most any was
+    };
+    std::unordered_map<uint64_t, Repeat> repeats;  // by geometry signature
 };
-uint32_t DepthLayer(const State& s, Topology topology, uint32_t count, bool frame_depth, DepthLayers& run);
+uint32_t DepthLayer(const State& s, const Assembled& a, uint32_t count, bool frame_depth, uint64_t frame,
+                    DepthLayers& run);
 // PixelKey's hash: without qdepth unless set, so every other shader keeps the key it had
 uint64_t PixelKeyHash(const PixelKey& k);
 
