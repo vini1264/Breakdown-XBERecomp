@@ -1,4 +1,5 @@
 // The settings menu, F10: the port's settings over the game, applied as they change and saved to the settings file
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

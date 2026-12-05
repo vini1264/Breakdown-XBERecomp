@@ -794,7 +794,7 @@ void D3D11Backend::Blit(ID3D11ShaderResourceView* src, const float uvrect[4], co
     const Pass* pass = EnsurePass(kBlitPassKey, kBlitHlsl, "vs", "psmain");
     if (!pass) return;
     float c[8] = {uvrect[0], uvrect[1], uvrect[2], uvrect[3],
-                  o.gamma ? 1.0f : 0.0f, o.alpha ? 1.0f : 0.0f, float(o.taps), o.mul};
+                  o.gamma ? 1.0f : 0.0f, o.alpha ? 1.0f : 0.0f, o.resample ? -1.0f : float(o.taps), o.mul};
     ID3D11ShaderResourceView* views[2] = {src, lut_srv_.Get()};
     ctx_->PSSetShaderResources(0, 2, views);
     BindPass(*pass, c, sizeof(c));
@@ -1991,7 +1991,7 @@ void D3D11Backend::BlitFrame(Target& t) {
     D3D11_RECT scissor{0, 0, LONG(bb_w_), LONG(bb_h_)};
     ctx_->RSSetViewports(1, &vp);
     ctx_->RSSetScissorRects(1, &scissor);
-    Blit(t.srv.Get(), uv, {.gamma = gamma_});
+    Blit(t.srv.Get(), uv, {.gamma = gamma_, .resample = true});
 }
 
 void D3D11Backend::RenderUi() {

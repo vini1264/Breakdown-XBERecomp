@@ -150,6 +150,9 @@ constexpr bool AllKnown(const LayoutKey (&keys)[N]) {
 #ifndef XDK_PixelShader_Definition
 #define XDK_PixelShader_Definition 0xFFFFFFFFu
 #endif
+#ifndef XDK_DirtyFlags_Fog
+#define XDK_DirtyFlags_Fog 0xFFFFFFFFu
+#endif
 #ifndef XDK_DirtyFlags_Texture
 #define XDK_DirtyFlags_Texture 0xFFFFFFFFu
 #endif

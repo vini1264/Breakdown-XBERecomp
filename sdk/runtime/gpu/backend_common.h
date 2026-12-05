@@ -154,6 +154,7 @@ struct BlitOptions {
     bool gamma = false;       // through the gamma lookup
     bool alpha = false;       // the source's alpha, else 1
     uint32_t taps = 1;        // n x n box filter per pixel
+    bool resample = false;    // the frame into the window: Catmull-Rom, widened where it shrinks (kBlitHlsl)
     float mul = 1;            // colour scale
     DXGI_FORMAT rtv = kBgra;  // the target's format
     bool over = false;        // premultiplied over the target, which keeps its alpha

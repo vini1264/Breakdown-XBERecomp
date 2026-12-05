@@ -538,6 +538,8 @@ private:
     // async shaders and the pipeline cache
     void PostJob(std::function<void()> job, bool ahead = false);
     void TakeBuilt();
+    void WarmPipelines();                    // the pipelines earlier runs used, made on the build threads
+    void RememberPipeline(const PsoKey& k);  // into the pipeline keys, with its shaders' recipes
     VkShaderModule ModuleLocked(uint64_t hash, ID3DBlob* code);  // under modules_lock_
     void OpenPipelineCache();
     void SavePipelineCacheFile();
@@ -922,6 +924,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
         bool pending = false;
         shaders_.EnsureCode(hash, true, pending);
     }, [this](std::function<void()> job) { PostJob(std::move(job)); });
+    WarmPipelines();
     started_ = true;
     g_started++;
     return true;
@@ -1873,7 +1876,7 @@ void VulkanBackend::Blit(VkImageView src, const float uvrect[4], const BlitOptio
     VkPipeline p = EnsurePassPipeline({kBlitHlsl, "vs", "psmain", Vk(o.rtv), o.over});
     if (!p) return;
     float c[8] = {uvrect[0], uvrect[1], uvrect[2], uvrect[3],
-                  o.gamma ? 1.0f : 0.0f, o.alpha ? 1.0f : 0.0f, float(o.taps), o.mul};
+                  o.gamma ? 1.0f : 0.0f, o.alpha ? 1.0f : 0.0f, o.resample ? -1.0f : float(o.taps), o.mul};
     const VkImageView views[kStages] = {src, lut_.view};
     DrawFullScreen(p, c, sizeof(c), views);
 }
@@ -2448,6 +2451,7 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, bool wait) {
                 ID3DBlob* vs = shaders_.EnsureCode(k.vs, true, unused);
                 ID3DBlob* ps = shaders_.EnsureCode(k.ps, true, unused);
                 VkPipeline p = vs && ps ? CreatePipeline(k, vs, ps) : VK_NULL_HANDLE;
+                if (p) RememberPipeline(k);
                 std::lock_guard lock(built_lock_);
                 built_.emplace_back(h, p);
                 built_ready_.store(true, std::memory_order_release);
@@ -2462,8 +2466,65 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, bool wait) {
     ID3DBlob* ps = shaders_.EnsureCode(k.ps, true, unused);
     g_perf.psos++;
     VkPipeline p = vs && ps ? CreatePipeline(k, vs, ps) : VK_NULL_HANDLE;
+    if (p) RememberPipeline(k);
     pipelines_[h] = p;
     return p;
+}
+
+// The pipeline keys the renderers keep (WarmKeyRecipes, the same for all of them) made into pipelines behind the
+// draws' own builds. Each key's shaders are made again from their recipes at this renderer's profiles, so keys a D3D12
+// run left serve Vulkan too; a key from before recipes holds D3D12's bytecode only and is passed over. Without this a
+// Vulkan run made every pipeline at its first draw: with the shaders all built from the recipes the frames still
+// dropped while the driver compiled them.
+void VulkanBackend::WarmPipelines() {
+    std::vector<std::vector<uint8_t>> keys = cache::TakePipelineKeys();
+    auto by_id = std::make_shared<std::unordered_map<uint64_t, std::vector<uint8_t>>>();
+    for (auto& r : cache::Recipes()) {
+        uint64_t id = recipes::Id(r);
+        by_id->emplace(id, std::move(r));
+    }
+    std::unordered_set<uint64_t> seen;  // keys from more than one renderer meet again under these shaders
+    size_t queued = 0;
+    for (const auto& bytes : keys) {
+        if (bytes.size() != sizeof(WarmKeyRecipes)) continue;
+        WarmKeyRecipes w{};
+        std::memcpy(&w, bytes.data(), sizeof(w));
+        if (!w.vs_recipe || !w.ps_recipe || !by_id->count(w.vs_recipe) || !by_id->count(w.ps_recipe)) continue;
+        // the key past its shaders' hashes (vs and ps lead PsoKey), with its recipes in their place
+        uint64_t same = Hash(&w.w.key.regs, sizeof(PsoKey) - 2 * sizeof(uint64_t)) ^ (w.vs_recipe * 31 + w.ps_recipe);
+        if (!seen.insert(same).second) continue;
+        queued++;
+        PostJob([this, w, by_id] {
+            if (closing_) return;
+            PsoKey key = w.w.key;
+            auto shader = [&](uint64_t& hash, uint64_t recipe, const char* profile) -> ID3DBlob* {
+                recipes::Kind kind;
+                std::string hlsl;
+                const auto& r = by_id->at(recipe);
+                if (!recipes::Source(r, kind, hlsl)) return nullptr;
+                hash = shaders_.Register(std::move(hlsl), "main", profile);
+                recipes::Note(r, hash);
+                bool pending = false;
+                return shaders_.EnsureCode(hash, true, pending);
+            };
+            ID3DBlob* vs = shader(key.vs, w.vs_recipe, "vs_6_0");
+            ID3DBlob* ps = shader(key.ps, w.ps_recipe, "ps_6_0");
+            if (!vs || !ps) return;
+            uint64_t h = Hash(&key, sizeof(key));
+            VkPipeline p = CreatePipeline(key, vs, ps);
+            if (!p) return;
+            std::lock_guard lock(built_lock_);
+            built_.emplace_back(h, p);
+            built_ready_.store(true, std::memory_order_release);
+        });
+    }
+    if (queued) LOGI("vulkan: %zu pipelines from earlier runs being built", queued);
+}
+
+void VulkanBackend::RememberPipeline(const PsoKey& k) {
+    WarmKeyRecipes w{{k, 0, 0}, recipes::RecipeOf(k.vs), recipes::RecipeOf(k.ps)};
+    if (!w.vs_recipe || !w.ps_recipe) return;  // a pass of the renderer's own, made again by its own code
+    cache::AddPipelineKey(&w, sizeof(w));
 }
 
 VkPipeline VulkanBackend::CreatePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
@@ -3305,7 +3366,7 @@ void VulkanBackend::BlitFrame(Target& t) {
     FrameViewport(float(bb_w_), float(bb_h_), r, uv);
     SetViewport(r[0], r[1], r[2], r[3]);
     SetScissor({0, 0, LONG(bb_w_), LONG(bb_h_)});
-    Blit(t.img.view, uv, {.gamma = gamma_});
+    Blit(t.img.view, uv, {.gamma = gamma_, .resample = true});
 }
 
 void VulkanBackend::RenderUi() {

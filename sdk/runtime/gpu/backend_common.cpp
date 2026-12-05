@@ -856,11 +856,11 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
         for (uint32_t k = 0; k < n * 4; k++) fprintf(cap.file, " %g", a.vertices[v * n * 4 + k]);
         fprintf(cap.file, " ]");
     }
-    // the title's own vertices, read as the input assembler reads them: the first four the draw takes, each register
+    // the title's own vertices, read as the input assembler reads them: the first eight the draw takes, each register
     // as its host format (DXGI number) and bytes, floats where the format is
     if (a.vertices.empty() && a.buffer_count) {
         uint32_t count = a.index_count ? a.index_count : a.draw_count;
-        for (uint32_t v = 0; v < std::min<uint32_t>(4, count); v++) {
+        for (uint32_t v = 0; v < std::min<uint32_t>(8, count); v++) {
             int64_t vi = v;
             if (a.index_count && a.index_src) {
                 vi = a.index16 ? static_cast<const uint16_t*>(a.index_src)[v] : static_cast<const uint32_t*>(a.index_src)[v];
@@ -885,9 +885,12 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
                                      : e.format == DXGI_FORMAT_R32G32B32_FLOAT ? 3 : 4;
                     for (uint32_t k = 0; k < comps; k++) fprintf(cap.file, " %g", f[k]);
                 } else {
-                    uint32_t w;
-                    std::memcpy(&w, b.src + at, 4);
-                    fprintf(cap.file, " %08X", w);
+                    // every dword the element can span: packed and short positions need all of theirs
+                    for (uint32_t k = 0; k + 4 <= len && k < 16; k += 4) {
+                        uint32_t w;
+                        std::memcpy(&w, b.src + at + k, 4);
+                        fprintf(cap.file, " %08X", w);
+                    }
                 }
             }
             fprintf(cap.file, " ]");
@@ -945,13 +948,26 @@ void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const Pso
     const auto& s4 = s.vinline[4];
     fprintf(cap.file, " d3 %.3f %.3f %.3f %.3f s4 %.3f %.3f %.3f %.3f", d3[0], d3[1], d3[2], d3[3], s4[0], s4[1], s4[2],
             s4[3]);
-    fprintf(cap.file, " fog %g %g %g %g", c.fog[0], c.fog[1], c.fog[2], c.fog[3]);
+    fprintf(cap.file, " fog %g %g %g %g fogc %08X", c.fog[0], c.fog[1], c.fog[2], c.fog[3], s.rs[kRsFogColor]);
     if (s.simple[kMCountEnable >> 2]) fprintf(cap.file, " counted");  // the title counts its visible pixels
+    // each textured stage's filters (mag min mip), mip bias and anisotropy as the title set them
+    for (int i = 0; i < 4; i++) {
+        if (!s.textures[size_t(i)]) continue;
+        const auto& t = s.tss[size_t(i)];
+        fprintf(cap.file, " filt%d %u %u %u bias %g an %u", i, t[kTssMagFilter], t[kTssMinFilter], t[kTssMipFilter],
+                Bits(t[kTssMipLodBias]), t[kTssMaxAnisotropy]);
+    }
 }
 
-// small draws: their inputs and constants; then ends the draw's line
+// every draw: its first vertices and its constants (a sky or a fog pass is a big draw too); then ends the line
 void EndDrawLine(CaptureLog& cap, const State& s, const Assembled& a, uint32_t count, const DrawConstants& c) {
-    if (count <= kQuadVertices) CaptureInputs(cap, s, a, c);
+    (void)count;
+    CaptureInputs(cap, s, a, c);
+    // the combiner constants the pixel shader reads, those not zero (c0 c1 per stage, then the final pair)
+    fprintf(cap.file, "\n     pc");
+    for (int i = 0; i < 18; i++)
+        if (c.pc[i][0] || c.pc[i][1] || c.pc[i][2] || c.pc[i][3])
+            fprintf(cap.file, " [%d] %.3f %.3f %.3f %.3f", i, c.pc[i][0], c.pc[i][1], c.pc[i][2], c.pc[i][3]);
     fputc('\n', cap.file);
 }
 

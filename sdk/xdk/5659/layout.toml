@@ -38,6 +38,7 @@ CDevice_GammaPending      = 0x2404 # D3DDevice_SetGammaRamp 0x25A8B0, miniport +
 CDevice_VertexShaderInput = 0xB00
 # D3D8 globals
 DirtyFlags_Texture        = 0x4800 # D3D_InitDefaultState 0x2622B0 ors it into D3D_DirtyFlags
+DirtyFlags_Fog            = 0x2000 # Breakdown's library flush 0x1C956E runs the fog setup 0x1C8650 (FOG_* and the fixed final combiner) on it
 DirtyFlags_VertexShaderInput = 0x40000000 # Breakdown D3DDevice_SetVertexShaderInput 0x1C2BC0 sets it, handle 0 clears it
 VertexShader_Formats      = 0x14   # Breakdown 0x1C2070 copies a D3DVERTEXATTRIBUTEFORMAT to its static shader 0x1D08E8 + 0x14
 TextureState_Stage        = 32     # D3DDevice_SetTextureStageStateNotInline 0x2599F0: [stage * 32 + type] dwords

@@ -374,6 +374,18 @@ uint32_t NewSurface(uint32_t w, uint32_t h, uint32_t fmt, uint32_t bpp) {
 constexpr uint32_t kDirtyStages = 0xF;
 bool g_tss_all = true;
 
+// Fog the same way: the library's flush pushes fog enable, table mode, start, end and density (and the final
+// combiner of the fixed pixel pipeline) only while D3D_DirtyFlags holds the fog bit, which it then clears. A list
+// recorded with the bit clear holds no fog at all and draws with whatever fog the GPU has when it runs, and a live
+// draw keeps the fog a list left. Taken from the table every draw, Breakdown's helicopter sunset had its sky half grey
+// (the table's 1500 to 46486), the sun under the bright pass's threshold and without its glow, the water silver,
+// where the console's sky and water are clear and its city hazy.
+constexpr uint32_t kDirtyFog = XDK_DirtyFlags_Fog == xdk::kUnknown ? 0 : XDK_DirtyFlags_Fog;
+constexpr uint32_t kDirtyLatched = kDirtyStages | kDirtyFog;  // the bits a flush pushes and clears
+constexpr uint32_t kFogStates = gpu::kRsRangeFogEnable - gpu::kRsFogEnable + 1;
+std::array<uint32_t, kFogStates> g_gpu_fog{};  // the fog states the GPU was last given
+bool g_gpu_fog_set = false;
+
 // the frame F3 captures: where stage 0's address modes change, to the log
 bool g_tss_trace = false, g_tss_trace_next = false;
 uint32_t g_tss_trace_lines = 0;
@@ -399,12 +411,19 @@ void SyncDeferred() {
                   (dcc & gpu::kDccCullPrimitive) != 0);
     g_state.rs[gpu::kRsDepthClipControl] = dcc;
     uint32_t dirty = R32(kDirtyFlags);
+    if (kDirtyFog) {
+        if (!g_gpu_fog_set || (dirty & kDirtyFog)) {
+            for (uint32_t i = 0; i < kFogStates; i++) g_gpu_fog[i] = R32(kRenderState + (gpu::kRsFogEnable + i) * 4);
+            g_gpu_fog_set = true;
+        }
+        for (uint32_t i = 0; i < kFogStates; i++) g_state.rs[gpu::kRsFogEnable + i] = g_gpu_fog[i];
+    }
     bool all = g_tss_all;
     for (int s = 0; s < 4; s++) {
         if (!g_tss_all && !(dirty >> s & 1)) continue;
         for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][i] = R32(kTextureState + (s * kStageStates + i) * 4);
     }
-    if (dirty & kDirtyStages) W32(kDirtyFlags, dirty & ~kDirtyStages);
+    if (dirty & kDirtyLatched) W32(kDirtyFlags, dirty & ~kDirtyLatched);
     g_tss_all = false;
     TraceTss(all ? "a draw reading every stage" : dirty & 1 ? "a draw, stage dirty" : "a draw, stage clean");
 }
@@ -636,8 +655,8 @@ void RecordCommands(uint32_t begin, uint32_t end) {
     op.kind = OpKind::Commands;
     op.words = Words(begin, end);
     op.deferred = Deferred();
-    op.dirty = R32(kDirtyFlags) & kDirtyStages;
-    W32(kDirtyFlags, R32(kDirtyFlags) & ~kDirtyStages);
+    op.dirty = R32(kDirtyFlags) & kDirtyLatched;
+    W32(kDirtyFlags, R32(kDirtyFlags) & ~kDirtyLatched);
     g_lists[g_rec_list].ops.push_back(std::move(op));
 }
 
@@ -647,13 +666,13 @@ void RecordCommands(uint32_t begin, uint32_t end) {
 // BeginPushBuffer: the console's flush there pushes it live, ours put it in the list and every run of the list
 // clamped the stage, its tiled glass drawn after it in streaks.
 void RecordFlush() {
-    uint32_t dirty = R32(kDirtyFlags) & kDirtyStages;
+    uint32_t dirty = R32(kDirtyFlags) & kDirtyLatched;
     if (!dirty) return;
     Op op;
     op.kind = OpKind::Commands;
     op.deferred = Deferred();
     op.dirty = dirty;
-    W32(kDirtyFlags, R32(kDirtyFlags) & ~kDirtyStages);
+    W32(kDirtyFlags, R32(kDirtyFlags) & ~kDirtyLatched);
     g_lists[g_rec_list].ops.push_back(std::move(op));
 }
 void Flush() {
@@ -691,8 +710,8 @@ void RecordCall(X86Context& ctx, const A& a, const char* name, ReplayFn fn, bool
     if (deferred) {
         op.deferred = Deferred();
         // the library's flush while recording puts the dirty stages in the list and clears their bits
-        op.dirty = R32(kDirtyFlags) & kDirtyStages;
-        W32(kDirtyFlags, R32(kDirtyFlags) & ~kDirtyStages);
+        op.dirty = R32(kDirtyFlags) & kDirtyLatched;
+        W32(kDirtyFlags, R32(kDirtyFlags) & ~kDirtyLatched);
     }
     g_lists[g_rec_list].ops.push_back(std::move(op));
 }
@@ -748,7 +767,7 @@ void ReplayList(X86Context& ctx, uint32_t id) {
             kept = Deferred();
             kept_dirty = R32(kDirtyFlags);
             SetDeferred(op.deferred);
-            W32(kDirtyFlags, (kept_dirty & ~kDirtyStages) | op.dirty);
+            W32(kDirtyFlags, (kept_dirty & ~kDirtyLatched) | op.dirty);
         }
         if (op.kind == OpKind::Commands && op.words.empty()) {
             // a flush recorded alone: its stages are set below
@@ -793,7 +812,7 @@ void ReplayList(X86Context& ctx, uint32_t id) {
             ctx.edi = saved[7];
         }
         if (!kept.empty()) {
-            if (R32(kDirtyFlags) & kDirtyStages) SyncDeferred();  // stages the op left unread, a flush alone
+            if (R32(kDirtyFlags) & kDirtyLatched) SyncDeferred();  // stages or fog the op left unread, a flush alone
             SetDeferred(kept);
             W32(kDirtyFlags, kept_dirty);
         }
@@ -844,6 +863,7 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     W32(kDevicePtr, kDevice);
     ScratchPush();
     g_state = gpu::State{};
+    g_gpu_fog_set = false;
     gpu::MarkAllSimple();
     gpu::g_simple_tracked = true;
     SetFrameBuffers("CreateDevice", a[4]);
@@ -1240,6 +1260,8 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
         W32(kRenderState + rs * 4, v);  // titles read their states back from the library's table
     } else if (rs < gpu::kRsMax) {
         SetComplex(rs, v);
+        // the library marks what its flush pushes
+        if (rs >= gpu::kRsFogEnable && rs <= gpu::kRsRangeFogEnable) W32(kDirtyFlags, R32(kDirtyFlags) | kDirtyFog);
     }
     return 0;
 }

@@ -28,7 +28,8 @@ const char* kModes[] = {"fullscreen", "borderless", "windowed"};
 // by Renderer
 const char* kRenderers[] = {"d3d11", "d3d12", "vulkan"};
 
-// settings files before the renderer key had direct3d = 11 or 12
+// settings files before the renderer key had direct3d = 11 or 12; "auto" (a launcher's default) or a name none of
+// these takes leaves DefaultRenderer's: Vulkan on Wine and Proton
 Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
     std::string name = t["renderer"].value_or(std::string());
     for (uint32_t i = 0; i < std::size(kRenderers); i++) {

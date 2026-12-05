@@ -187,13 +187,14 @@
     },
     {
       "id": "renderer", "label": "Renderer", "group": "Advanced",
-      "help": "The graphics API that draws the game. One that fails to start gives way to the others.",
+      "help": "The graphics API that draws the game. Automatic picks Vulkan on Proton and Wine (Steam Deck, Linux), Direct3D 12 on Windows. One that fails to start gives way to the others.",
       "choices": [
+        { "label": "Automatic", "set": { "renderer": "\"auto\"" } },
         { "label": "Direct3D 12", "set": { "renderer": "\"d3d12\"" } },
         { "label": "Direct3D 11", "set": { "renderer": "\"d3d11\"" } },
         { "label": "Vulkan", "set": { "renderer": "\"vulkan\"" } }
       ],
-      "defaults": { "renderer": "\"d3d12\"" }
+      "defaults": { "renderer": "\"auto\"" }
     },
     {
       "id": "async_shaders", "label": "Async shaders", "group": "Advanced",

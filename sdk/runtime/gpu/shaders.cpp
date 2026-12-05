@@ -93,14 +93,10 @@ float4 ilu_lit(float4 s) {
     float spec = exp2(clamp(s.w, -cap, cap) * log2(max(s.y, 0)));
     return float4(1, diffuse, diffuse > 0 ? spec : 0, 1);
 }
-// the console's linear fog is its absolute value: past twice the end less the start it is clear again. Breakdown's
-// sun sits beyond its fog's end and shows on the console only that way. oFog passed on as the factor (start 1,
-// end 0) stays as written
+// linear fog from start (1) to end (0), clamped by the pixel shader; oFog passed on as the factor (start 1, end 0)
+// stays as written
 float fogfactor(float d) {
-    if (fogp.w == 3) {
-        float f = (fogp.y - d) / (fogp.y - fogp.x);
-        return fogp.y > fogp.x ? abs(f) : f;
-    }
+    if (fogp.w == 3) return (fogp.y - d) / (fogp.y - fogp.x);
     if (fogp.w == 1) return exp(-d * fogp.z);
     if (fogp.w == 2) return exp(-(d * fogp.z) * (d * fogp.z));
     return 1;
